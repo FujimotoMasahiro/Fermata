@@ -189,6 +189,31 @@ static NSString * const kFermataLauncherBundleID          = @"com.fujimotomasahi
     }]];
 
     _statusMenuItem.attributedTitle = attr;
+
+    [self _updateLidCloseMenuItemVisibility];
+}
+
+
+// While sleep is already being prevented by another trigger (a watched app),
+// the manual "prevent" item is redundant and reads as if Fermata were off.
+// Hide it in that case. Keep it visible while manual prevention is on,
+// so the user can still turn it off.
+- (void) _updateLidCloseMenuItemVisibility
+{
+    NSMenuItem *item = self.lidCloseMenuItem;
+    if (!item) return;
+
+    BOOL active = [_engine isPreventingLidCloseSleep];
+    BOOL hidden = active && !_manualPreventionActive;
+
+    item.hidden = hidden;
+
+    NSMenu *menu = item.menu;
+    NSInteger index = [menu indexOfItem:item];
+    if (index >= 0 && (index + 1) < menu.numberOfItems) {
+        NSMenuItem *next = [menu itemAtIndex:index + 1];
+        if (next.isSeparatorItem) next.hidden = hidden;
+    }
 }
 
 
