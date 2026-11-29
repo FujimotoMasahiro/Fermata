@@ -53,6 +53,7 @@ static NSString * const kFermataLauncherBundleID          = @"com.fujimotomasahi
     NSArrayController *_entryArrayController;
     NSMenuItem *_statusMenuItem;
     NSString *_activeTriggerSummary;
+    NSMutableArray<NSMenuItem *> *_appModeMenuItems;
 }
 
 
@@ -197,7 +198,92 @@ static NSString * const kFermataLauncherBundleID          = @"com.fujimotomasahi
     if (menu == self.statusItemMenu) {
         [self _updateEngineManually:NO];
         [self _updateStatusMenuItem];
+        [self _rebuildAppModeMenuItems];
     }
+}
+
+
+#pragma mark - Per-app mode items
+
+// For each watched app that is currently running, show its name followed by
+// the two modes from Settings (「スリープ防止中のみ」 / 「起動中は常に」) with a
+// checkmark on the current one. Choosing a mode updates the same Entry that
+// the Settings window is bound to, so both stay in sync.
+- (void) _rebuildAppModeMenuItems
+{
+    NSMenu *menu = self.statusItemMenu;
+    if (!menu) return;
+
+    for (NSMenuItem *item in _appModeMenuItems) {
+        if (item.menu == menu) [menu removeItem:item];
+    }
+    _appModeMenuItems = [NSMutableArray array];
+
+    NSMutableArray<Entry *> *runningEntries = [NSMutableArray array];
+    for (Entry *entry in [_entryArrayController arrangedObjects]) {
+        NSString *bundleIdentifier = entry.bundleIdentifier;
+        if (!bundleIdentifier) continue;
+        if ([[NSRunningApplication runningApplicationsWithBundleIdentifier:bundleIdentifier] count] == 0) continue;
+        [runningEntries addObject:entry];
+    }
+
+    if (runningEntries.count == 0) return;
+
+    NSInteger index = [menu indexOfItem:_statusMenuItem];
+    if (index < 0) return;
+    index += 2; // after the status line and its separator
+
+    for (Entry *entry in runningEntries) {
+        NSString *name = entry.name.length > 0 ? entry.name : entry.bundleIdentifier;
+
+        NSMenuItem *header = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+        header.enabled = NO;
+        NSImage *icon = [[entry valueForKey:@"image"] copy];
+        if (icon) {
+            icon.size = NSMakeSize(16.0, 16.0);
+            header.image = icon;
+        }
+        [menu insertItem:header atIndex:index++];
+        [_appModeMenuItems addObject:header];
+
+        NSArray *modes = @[
+            @[ @(EntryTypePreventLidCloseSleepWhenIdleSleepPrevented), @"prefs.action.idle_sleep", @"tooltip.action.idle_sleep" ],
+            @[ @(EntryTypePreventLidCloseSleepWhenRunning),            @"prefs.action.running",    @"tooltip.action.running"    ]
+        ];
+
+        for (NSArray *mode in modes) {
+            EntryType type = [mode[0] integerValue];
+
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:FermataLocalizedString(mode[1])
+                                                          action:@selector(_selectAppMode:)
+                                                   keyEquivalent:@""];
+            item.target = self;
+            item.tag = type;
+            item.representedObject = entry;
+            item.indentationLevel = 1;
+            item.toolTip = FermataLocalizedString(mode[2]);
+            item.state = (entry.type == type) ? NSControlStateValueOn : NSControlStateValueOff;
+
+            [menu insertItem:item atIndex:index++];
+            [_appModeMenuItems addObject:item];
+        }
+    }
+
+    NSMenuItem *separator = [NSMenuItem separatorItem];
+    [menu insertItem:separator atIndex:index];
+    [_appModeMenuItems addObject:separator];
+}
+
+
+- (void) _selectAppMode:(NSMenuItem *)sender
+{
+    Entry *entry = sender.representedObject;
+    if (![entry isKindOfClass:[Entry class]]) return;
+
+    // Entry -setType: posts EntryDidUpdateNotification, which re-evaluates
+    // the engine and saves the list. The Settings popup is bound to the
+    // same property, so it updates by itself.
+    [entry setType:(EntryType)sender.tag];
 }
 
 
